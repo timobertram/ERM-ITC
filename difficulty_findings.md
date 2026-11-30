@@ -2,6 +2,57 @@
 
 *2026-11-03. Tool: `dataset/ctt_difficulty.py`: 8 structural features, CP-SAT/MILP runs and rank-correlation analysis. `--nn` adds 11 network-specific measures; `--analyze CSV --instance-log LOG...` relates the measures to per-instance network results logged by `pretrain_ctt.py` (`training.instance_log`). Result files: solver runs in `data/ITC2007/synth/difficulty_runs/`, network experiments in `data/ITC2007/synth/nn_results/` (see the README there).*
 
+## For the meeting on 1 Dec 2026: why the network solves comp04, comp11 and comp18
+
+*2026-11-30. Model-free analysis of the 21 real instances: instance measures, the MILP/CP-SAT runs below and two repair simulations. No network was run. Network outcomes as reported for Timo's model (`origin/main`, 5 Nov: argmax slot per lecture after 16 feedback steps; feasible = no H1–H3 violation, H4 is masked): comp04, comp11 and comp18 always feasible, comp08 and comp13 sometimes, the others not.*
+
+**Measures**
+- **Random clashes per lecture:** hard violations per lecture of a random timetable (each lecture in a random available period and room, counted as in `evaluate_assignment`, 200 draws). It measures how crowded an instance is: how many lectures each lecture must avoid, relative to its available periods.
+- **Parallel repair:** starting from a random timetable, every clashing lecture moves at the same time (probability 0.5) to its cheapest available (period, room); 20 runs. A stand-in for a per-lecture argmax with clash feedback; "within 16 steps" matches the network's 16 supervision steps.
+- **Room fill:** lectures / (periods × rooms).
+
+**1. The network solves only the least crowded instances, the same ones the MILP finds easy.**
+
+| | comp11 | comp18 | comp04 | comp08 | comp13 | comp01 | other 15 |
+|---|---|---|---|---|---|---|---|
+| Network | always | always | always | sometimes | sometimes | no | no |
+| MILP, 60 s (run A) | optimal | feasible | feasible | feasible | feasible | optimal | no solution |
+| Random clashes per lecture | 0.72 | 0.85 | 0.84 | 0.84 | 0.87 | 0.89 | 0.96–2.21 |
+| Parallel repair: feasible within 16 steps | 100 % | 100 % | 90 % | 100 % | 85 % | 100 % | 0–95 % |
+| Room fill | 0.72 | 0.43 | 0.64 | 0.72 | 0.65 | **0.89** | 0.47–0.87 |
+| Lectures | 162 | 138 | 286 | 324 | 308 | 160 | 152–434 |
+
+- The six instances with the fewest random clashes (≤ 0.89; all others ≥ 0.96) are exactly the six on which the MILP finds a timetable within 60 s. The network solves five of them at least sometimes, and none of the other 15.
+- Size doesn't decide: comp04 (286 lectures) is solved, comp05 (152) is not. Feasibility as such isn't the issue either: CP-SAT finds a timetable for all 21 within 60 s.
+- *Why:* lectures placed largely one by one clash more often the more lectures each one must avoid per available period. N3 showed this causally for the old model: removing half of the curricula cut violations by 23 %, even for the untrained network.
+
+**2. Crowding, not room fill, makes the coordination hard.**
+- Across the 21 instances, random clashes per lecture rank the parallel-repair steps with ρ = 0.87; room fill doesn't (ρ = −0.17).
+- Removing half of the curricula (3 random halves per instance) lowers random clashes by 20–40 %. Parallel repair then succeeds within 16 steps in ≥ 80 % of runs on 18 of the 21 instances (originals: 9). Exceptions: comp05 (3 %) and comp03 = comp15 (57 %).
+- One room fewer hardly matters: comp11 goes from room fill 0.72 to 0.90, and parallel repair still succeeds in all runs.
+
+**3. comp04, comp08, comp13 and comp01 are equally easy as instances.**
+- Random clashes 0.84–0.89, parallel repair 85–100 %. comp13 is almost the same instance as comp04 (Ing0506-3 vs Ing0405-3, 89 % of the courses shared).
+- So "comp04 always, comp08 and comp13 sometimes" most likely reflects run-to-run variation of the network, not a property of the instances.
+- comp11 and comp18 are clearly the easiest: comp11 has the fewest random clashes, comp18 the lowest room fill and curriculum load (busiest curriculum 33 % of the periods). Compared with 400 generated medium/large instances, comp18's busiest curriculum is lower than in any of them, and comp11's local load is in the lowest 1 %.
+
+**4. comp01 points to a weakness of the network with rooms (hypothesis).** comp01 is no more crowded than the solved instances and easy to repair, but its rooms are 89 % full (20 of 180 slots free), the most of all 21. Rooms don't make an instance harder to repair (finding 2), so a failure on comp01 would come from how the network coordinates rooms (H2), not from the instance.
+
+**Assumptions to report**
+- **A1, crowding decides:** the network finds feasible timetables when random clashes per lecture are below about 0.9. Size, the number of optimal timetables and the distance to the training data don't decide.
+- **A2, rooms are a network weakness, not an instance property:** very full rooms (comp01) block the network although the instance is easy to repair.
+- **A3, comp04 vs comp08/comp13 is run-to-run variation.**
+
+**Tests that would confirm or refute them** (they need a checkpoint of Timo's model):
+- Curricula halved: most instances become feasible, comp05 not (A1).
+- comp11 with one room fewer (room fill 0.90) fails, and comp01 with one room more (0.76) becomes feasible (A2). If neither happens, A2 is wrong.
+- Remaining violations by type: mostly H2 on comp01 supports A2.
+- Share of checkpoints in which each instance is feasible: similar for comp04, comp08 and comp13 supports A3.
+
+**Side notes**
+- The real instances differ from the synthetic training data in two systematic ways: two courses share up to 4–24 curricula (generated: at most 3), which enters the attention bias directly; and in most real instances 28–80 % of the courses have no unavailable periods (generated: none). Not the reason for comp04/11/18, but relevant for the generator.
+- comp03 and comp15 are the same instance (only the room names differ), so statistics over all 21 count it twice.
+
 ## Setup
 
 | Run | Instances | Threads per solver run | Time limit |
@@ -49,6 +100,7 @@
 - **1 thread, 240 s (C):** CP-SAT proves 1/40, the MILP 3/40. The MILP finds the better schedule on 36/37 medium instances, while CP-SAT's lower bound stays at 0 (gap 1.0).
 - **120 s → 240 s barely matters:** MILP optima on small instances go from 34 to 35/40, medium is unchanged, and the MILP's median medium gap drops from 0.63 to 0.47.
 - **Real instances (A):** CP-SAT proves none optimal. The MILP proves comp01 and comp11 optimal and finds no solution on 15/21.
+- **Real instances, MILP with 240 s and 2 threads:** still only comp01 (cost 5) and comp11 (cost 0) proven optimal; no feasible timetable on 7/21; gap 0.73–1.0 on the other 12. The LP relaxation bound is 0 on all 21 instances (`data/ITC2007/synth/difficulty_runs/real_milp_240s_2threads.csv`).
 - **Consequence:** proof time is a usable difficulty label for small instances. For medium instances run single-threaded, only the MILP gap is informative.
 
 ## Network difficulty
