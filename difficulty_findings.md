@@ -2,56 +2,83 @@
 
 *2026-11-03. Tool: `dataset/ctt_difficulty.py`: 8 structural features, CP-SAT/MILP runs and rank-correlation analysis. `--nn` adds 11 network-specific measures; `--analyze CSV --instance-log LOG...` relates the measures to per-instance network results logged by `pretrain_ctt.py` (`training.instance_log`). Result files: solver runs in `data/ITC2007/synth/difficulty_runs/`, network experiments in `data/ITC2007/synth/nn_results/` (see the README there).*
 
-## For the meeting on 1 Dec 2026: why the network solves comp04, comp11 and comp18
+## For the meeting on 1 Dec 2026: which instances the network solves, and why
 
-*2026-11-30. Model-free analysis of the 21 real instances: instance measures, the MILP/CP-SAT runs below and two repair simulations. No network was run. Network outcomes as reported for Timo's model (`origin/main`, 5 Nov: argmax slot per lecture after 16 feedback steps; feasible = no H1–H3 violation, H4 is masked): comp04, comp11 and comp18 always feasible, comp08 and comp13 sometimes, the others not.*
+*Model-free analysis of the 21 real instances (updated 1 Dec 2026). Network outcomes as reported for Timo's model (`origin/main`, 5 Nov: argmax slot per lecture after 16 feedback steps; feasible = no H1–H3 violation, H4 is masked).*
 
-**Measures**
-- **Random clashes per lecture:** hard violations per lecture of a random timetable (each lecture in a random available period and room, counted as in `evaluate_assignment`, 200 draws). It measures how crowded an instance is: how many lectures each lecture must avoid, relative to its available periods.
-- **Parallel repair:** starting from a random timetable, every clashing lecture moves at the same time (probability 0.5) to its cheapest available (period, room); 20 runs. A stand-in for a per-lecture argmax with clash feedback; "within 16 steps" matches the network's 16 supervision steps.
-- **Room fill:** lectures / (periods × rooms).
+**Question.** Timo's model finds feasible timetables for **comp04, comp11 and comp18 always**, for **comp08 and comp13 sometimes**, and for none of the other 16. What do these five have in common?
 
-**1. The network solves only the least crowded instances, the same ones the MILP finds easy.**
+**Approach (no network run).** For all 21 instances we used:
+- instance measures;
+- the MILP/CP-SAT runs below (60 s);
+- a simulated **parallel repair** that mimics the network's 16 feedback steps: starting from a random timetable, every clashing lecture moves at the same time (probability 0.5) to its cheapest available (period, room), 20 runs.
+
+**Main message: the network solves the least crowded instances.**
+- *Crowded* means how many other lectures each lecture must avoid (same course, curriculum or teacher), compared with the number of periods it can use.
+- Think of graph colouring: lectures are nodes, conflicts are edges, periods are colours.
+- Size and room fill don't matter.
 
 | | comp11 | comp18 | comp04 | comp08 | comp13 | comp01 | other 15 |
 |---|---|---|---|---|---|---|---|
 | Network | always | always | always | sometimes | sometimes | no | no |
-| MILP, 60 s (run A) | optimal | feasible | feasible | feasible | feasible | optimal | no solution |
-| Random clashes per lecture | 0.72 | 0.85 | 0.84 | 0.84 | 0.87 | 0.89 | 0.96–2.21 |
-| Parallel repair: feasible within 16 steps | 100 % | 100 % | 90 % | 100 % | 85 % | 100 % | 0–95 % |
-| Room fill | 0.72 | 0.43 | 0.64 | 0.72 | 0.65 | **0.89** | 0.47–0.87 |
 | Lectures | 162 | 138 | 286 | 324 | 308 | 160 | 152–434 |
+| Room fill | 0.72 | 0.43 | 0.64 | 0.72 | 0.65 | 0.89 | 0.47–0.87 |
+| **Conflicts per lecture / periods** | **0.54** | **0.51** | **0.63** | **0.60** | **0.64** | 0.76 | **0.76–0.93** |
+| Random clashes per lecture | 0.72 | 0.85 | 0.84 | 0.84 | 0.87 | 0.89 | ≥ 0.96 |
+| Parallel repair, average steps | 5.7 | 7.6 | 12.5 | 12.9 | 8.9 | 9.4 | median 36 |
+| MILP, 60 s (run A) | optimal | feasible | feasible | feasible | feasible | optimal | none |
 
-- The six instances with the fewest random clashes (≤ 0.89; all others ≥ 0.96) are exactly the six on which the MILP finds a timetable within 60 s. The network solves five of them at least sometimes, and none of the other 15.
-- Size doesn't decide: comp04 (286 lectures) is solved, comp05 (152) is not. Feasibility as such isn't the issue either: CP-SAT finds a timetable for all 21 within 60 s.
-- *Why:* lectures placed largely one by one clash more often the more lectures each one must avoid per available period. N3 showed this causally for the old model: removing half of the curricula cut violations by 23 %, even for the untrained network.
+- **Conflicts per lecture / periods:** the average number of lectures a lecture may not share a period with (same course, curriculum or teacher), divided by the number of periods.
+- **Random clashes per lecture:** hard violations per lecture when every lecture is put in a random allowed period and room (counted as in `evaluate_assignment`, 200 draws).
+- **Room fill:** lectures / (periods × rooms).
 
-**2. Crowding, not room fill, makes the coordination hard.**
-- Across the 21 instances, random clashes per lecture rank the parallel-repair steps with ρ = 0.87; room fill doesn't (ρ = −0.17).
-- Removing half of the curricula (3 random halves per instance) lowers random clashes by 20–40 %. Parallel repair then succeeds within 16 steps in ≥ 80 % of runs on 18 of the 21 instances (originals: 9). Exceptions: comp05 (3 %) and comp03 = comp15 (57 %).
-- One room fewer hardly matters: comp11 goes from room fill 0.72 to 0.90, and parallel repair still succeeds in all runs.
+**Findings**
+1. **One measure separates the five exactly.** Conflicts per lecture relative to periods is 0.51–0.64 for the five solved instances and at least 0.76 for all 16 others.
+   - Treat this as a hypothesis: there are only 21 instances, and we looked at many measures.
+2. **Crowding predicts how hard coordination is.**
+   - Random clashes rank the parallel-repair steps with ρ = 0.87; room fill doesn't (ρ = −0.17).
+   - The five need 6–13 steps on average, the rest a median of 36. That fits the network's 16 steps.
+   - Removing half of the curricula lowers random clashes by 20–40 %, and parallel repair then succeeds within 16 steps in ≥ 80 % of runs on 18 of 21 instances (originals: 9). Exceptions: comp05 and comp03 = comp15.
+3. **Why this matters for the network.** It places all lectures roughly at the same time.
+   - In a crowded instance almost every period already holds some conflict partner, so simultaneous choices keep colliding, and 16 rounds aren't enough to untangle them.
+   - In an uncrowded instance even uncoordinated choices rarely clash.
+   - N3 showed this causally for the old model: removing half of the curricula cut violations by 23 %, even for the untrained network.
+4. **What doesn't decide:**
+   - **Size:** comp08 has 324 lectures and is solved sometimes; comp05 has 152 and is never solved.
+   - **Room fill:** comp18 at 43 % and comp08 at 72 % are both solved. One room fewer for comp11 (room fill 0.90) still leaves parallel repair successful in all runs.
+   - **Distance to the training data:** comp11 and comp18 are the instances furthest from the generated data, yet they're the easiest.
+   - **Feasibility itself:** CP-SAT finds a timetable for all 21.
+5. **"Always" against "sometimes" is probably run-to-run variation.**
+   - comp04, comp08 and comp13 are equally easy by every measure.
+   - comp13 is almost a twin of comp04 (Ing0506-3 vs Ing0405-3, 89 % of courses shared).
+   - In our simulation their repair rates even swap between runs (comp04 90 % / 80 %, comp13 85 % / 100 %).
+   - comp11 and comp18 are clearly the easiest. comp11 has the fewest conflicts and its local load is in the lowest 1 % of 400 generated medium/large instances. comp18 has the emptiest rooms, at most 3 lectures per course and one course per teacher; its busiest curriculum needs only 33 % of the periods, lower than in any generated instance.
+6. **comp01 is the borderline case.** The MILP finds it easy and repair is easy, but its rooms are 89 % full, the most of all 21, and its crowding (0.76) sits exactly at the lower edge of the unsolved group. Two possible explanations:
+   - a crowding threshold somewhere between 0.64 and 0.76, or
+   - a weakness of the network in coordinating rooms (H2).
 
-**3. comp04, comp08, comp13 and comp01 are equally easy as instances.**
-- Random clashes 0.84–0.89, parallel repair 85–100 %. comp13 is almost the same instance as comp04 (Ing0506-3 vs Ing0405-3, 89 % of the courses shared).
-- So "comp04 always, comp08 and comp13 sometimes" most likely reflects run-to-run variation of the network, not a property of the instances.
-- comp11 and comp18 are clearly the easiest: comp11 has the fewest random clashes, comp18 the lowest room fill and curriculum load (busiest curriculum 33 % of the periods). Compared with 400 generated medium/large instances, comp18's busiest curriculum is lower than in any of them, and comp11's local load is in the lowest 1 %.
+**Hypotheses**
+- **A1:** below a crowding threshold (conflicts per lecture / periods between 0.64 and 0.76), the network finds feasible timetables.
+- **A2:** very full rooms are a weakness of the network, not of the instance.
+- **A3:** comp04 against comp08 and comp13 is run-to-run variation.
 
-**4. comp01 points to a weakness of the network with rooms (hypothesis).** comp01 is no more crowded than the solved instances and easy to repair, but its rooms are 89 % full (20 of 180 slots free), the most of all 21. Rooms don't make an instance harder to repair (finding 2), so a failure on comp01 would come from how the network coordinates rooms (H2), not from the instance.
+**Tests** (these need the network):
+- **Share of feasible results per instance** across checkpoints or seeds. Similar shares for comp04, comp08 and comp13 would support A3.
+- **Remaining violation types on comp01, comp08 and comp13.** Mostly room clashes (H2) on comp01 would support A2.
+- **Instance variants:**
+  - Curricula halved: most instances should become feasible, comp05 not (A1).
+  - comp01 with one room more (room fill 0.76): if it becomes feasible, A2 holds; if not, the crowding threshold explains it.
+  - comp11 with one room fewer (room fill 0.90): should stay feasible unless A2 holds.
 
-**Assumptions to report**
-- **A1, crowding decides:** the network finds feasible timetables when random clashes per lecture are below about 0.9. Size, the number of optimal timetables and the distance to the training data don't decide.
-- **A2, rooms are a network weakness, not an instance property:** very full rooms (comp01) block the network although the instance is easy to repair.
-- **A3, comp04 vs comp08/comp13 is run-to-run variation.**
+**Questions for Timo**
+1. How often is each instance feasible across your checkpoints or seeds?
+2. Which violation types remain on comp01, comp08 and comp13?
+3. Could you share a checkpoint, or run the variants yourself? We can provide the instance files.
 
-**Tests that would confirm or refute them** (they need a checkpoint of Timo's model):
-- Curricula halved: most instances become feasible, comp05 not (A1).
-- comp11 with one room fewer (room fill 0.90) fails, and comp01 with one room more (0.76) becomes feasible (A2). If neither happens, A2 is wrong.
-- Remaining violations by type: mostly H2 on comp01 supports A2.
-- Share of checkpoints in which each instance is feasible: similar for comp04, comp08 and comp13 supports A3.
-
-**Side notes**
-- The real instances differ from the synthetic training data in two systematic ways: two courses share up to 4–24 curricula (generated: at most 3), which enters the attention bias directly; and in most real instances 28–80 % of the courses have no unavailable periods (generated: none). Not the reason for comp04/11/18, but relevant for the generator.
-- comp03 and comp15 are the same instance (only the room names differ), so statistics over all 21 count it twice.
+**Side notes for the generator**
+- **Shared curricula:** in the real instances two courses share up to 4–24 curricula; in the generated ones at most 3. This enters the attention bias directly.
+- **Unavailable periods:** in most real instances 28–80 % of the courses have none; in the generated ones every course has some.
+- **A duplicate:** comp03 and comp15 are the same instance (only the room names differ), so statistics over all 21 count it twice.
 
 ## Setup
 
