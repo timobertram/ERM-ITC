@@ -52,3 +52,26 @@ python pretrain_ctt.py --config config/ctt_synth.yaml
 ```
 
 `config/ctt.yaml` trains on comp01-comp20 and evaluates on comp21.
+
+## Publication-derived easy / medium datasets
+
+[CB-CTT 2021 datasets](data/CB_CTT_2021/README.md) provide 12,000 existing
+instances with enhanced solver references in six compressed, self-contained NPZ archives (5,000/500/500 per
+difficulty). Training, evaluation and repair load these directly without loose
+text files. Legacy per-instance encoded NPZs remain supported.
+
+```bash
+python pretrain_ctt.py --config config/ctt_cb_ctt_easy.yaml
+python pretrain_ctt.py --config config/ctt_cb_ctt_medium.yaml
+python pretrain_ctt.py --config config/ctt_cb_ctt_easy_pilot.yaml
+```
+
+The [preparation CLI](scripts/prepare_cb_ctt_publication.py) ports generation,
+filtering, reference validation, and split-preserving enhancement from
+`ucsp_diff-itc`. It includes seeded greedy trials, CP-SAT feasibility fallback,
+and an optional [pinned C++ optimizer build](scripts/build_cb_ctt_solver.py).
+See the dataset documentation for generation, migration, provenance and format
+details. The easy/medium distributions are adaptations, not the original paper's
+full instance distribution.
+
+Targeted checks: `python -m pytest -q tests` (install `pytest` separately).
