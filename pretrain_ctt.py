@@ -7,23 +7,17 @@ import torch
 import wandb
 import yaml
 
-from dataset.ctt_dataset import collate, expand_paths, load_examples
+from dataset.ctt_dataset import collate, expand_paths, load_instances
 from dataset.ctt_encode import MAX_PERIODS_PER_DAY
-from dataset.ctt_parser import parse_ctt
 from dataset.ctt_solver import evaluate_assignment
 from models.recursive_reasoning.trm_ctt import TRMCTT, TRMCTTConfig, constraint_loss
 
-_problems = {}
 
-
-def solution_metrics(logits, n_rooms, ctt_paths):
+def solution_metrics(logits, n_rooms, problems):
     """Evaluator metrics of the argmax assignment, averaged over instances."""
     periods, rooms = np.divmod(logits.argmax(-1).cpu().numpy(), n_rooms)
     totals = {}
-    for row, path in enumerate(ctt_paths):
-        if path not in _problems:
-            _problems[path] = parse_ctt(path)
-        problem = _problems[path]
+    for row, problem in enumerate(problems):
         room_ids = list(problem.rooms)
         lectures = [(cid, li) for cid, c in problem.courses.items() for li in range(c.n_lectures)]
         period_of, room_of = {}, {}
@@ -34,7 +28,7 @@ def solution_metrics(logits, n_rooms, ctt_paths):
         sol = evaluate_assignment(problem, period_of, room_of)
         sol["feasible"] = int(sol["hard_violations"] == 0)
         for k, v in sol.items():
-            totals[k] = totals.get(k, 0) + v / len(ctt_paths)
+            totals[k] = totals.get(k, 0) + v / len(problems)
     return totals
 
 
@@ -71,22 +65,22 @@ def main():
     device = torch.device(tc["device"])
     wandb.init(project=tc["project"], name=tc.get("run_name"), config=cfg)
 
-    def to_ctt(paths):
-        """Encoded .npz paths -> .ctt paths."""
-        return [p.removesuffix("_encoded.npz") + ".ctt" for p in paths]
-
     def to_device(batch):
         """Move a batch to the device."""
         return {k: v.to(device) for k, v in batch.items()}
 
     paths = expand_paths(cfg["data"]["paths"])
-    examples, ctt_paths = load_examples(paths), to_ctt(paths)
+    instances = load_instances(paths)
+    examples = [instance.arrays for instance in instances]
+    problems = [instance.problem for instance in instances]
     lecture_tag = cfg["data"].get("lecture_tag", "course")
-    eval_rng = np.random.default_rng([tc["seed"], 1])
     evals = {}
     for name, patterns in cfg["data"].get("eval", {}).items():
         eval_paths = expand_paths(patterns)
-        evals[name] = to_device(collate(load_examples(eval_paths), eval_rng, lecture_tag)), to_ctt(eval_paths)
+        evals[name] = load_instances(eval_paths)
+    eval_batch_size = tc.get("eval_batch_size", tc.get("batch_size") or 32)
+    if eval_batch_size < 1:
+        raise ValueError("eval_batch_size must be positive")
 
     config = TRMCTTConfig(
         lecture_dim=examples[0]["lecture_features"].shape[-1],
@@ -121,14 +115,31 @@ def main():
         """Run all eval sets and return their metrics."""
         model.eval()
         metrics = {}
-        for name, (batch, paths) in evals.items():
-            z = model.init_z(batch)
-            for _ in range(config.sup_steps):
-                z, p = model(z, batch)
-            loss, terms = loss_fn(p, batch, objective_weights(objectives))
-            sol = solution_metrics(p, batch["room_mask"].shape[1], paths)
-            log(name, step, loss.item(), terms, sol)
-            metrics.update({f"{name}/{k}": v for k, v in sol.items()})
+        for name, records in evals.items():
+            # Fixed evaluation tags at every checkpoint, without caching a full
+            # multi-thousand-instance padded batch on the device.
+            eval_rng = np.random.default_rng([tc["seed"], 1])
+            total_loss, total_terms, total_sol = 0.0, {}, {}
+            total_lectures = sum(len(r.arrays["n_students"]) for r in records)
+            for start in range(0, len(records), eval_batch_size):
+                chunk = records[start:start + eval_batch_size]
+                batch = to_device(collate([r.arrays for r in chunk], eval_rng, lecture_tag))
+                z = model.init_z(batch)
+                for _ in range(config.sup_steps):
+                    z, p = model(z, batch)
+                loss, terms = loss_fn(p, batch, objective_weights(objectives))
+                sol = solution_metrics(p, batch["room_mask"].shape[1], [r.problem for r in chunk])
+                weight = len(chunk) / len(records)
+                # The objective is per lecture; exact evaluator metrics are
+                # per instance. Preserve both normalizations across chunks.
+                loss_weight = sum(len(r.arrays["n_students"]) for r in chunk) / total_lectures
+                total_loss += loss.item() * loss_weight
+                for k, v in terms.items():
+                    total_terms[k] = total_terms.get(k, 0) + v.detach() * loss_weight
+                for k, v in sol.items():
+                    total_sol[k] = total_sol.get(k, 0) + v * weight
+            log(name, step, total_loss, total_terms, total_sol)
+            metrics.update({f"{name}/{k}": v for k, v in total_sol.items()})
         model.train()
         return metrics
 
@@ -159,7 +170,7 @@ def main():
 
         last = step == tc["steps"] - 1
         if step % tc["log_every"] == 0 or last:
-            log("train", step, loss.item(), terms, solution_metrics(p, batch["room_mask"].shape[1], [ctt_paths[i] for i in idx]),
+            log("train", step, loss.item(), terms, solution_metrics(p, batch["room_mask"].shape[1], [problems[i] for i in idx]),
                 grad_norm=grad_norm, lr=opt.param_groups[0]["lr"], **{f"weight_{k}": v for k, v in weights.items()})
         if evals and (step % tc["eval_every"] == 0 or last):
             metrics = evaluate(step)
