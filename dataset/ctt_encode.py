@@ -93,8 +93,18 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("ctt_paths", nargs="+")
     cli.add_argument("--seed", type=int, default=0)
+    cli.add_argument("--archive", help="write one self-contained split NPZ instead of per-instance encodings")
     args = cli.parse_args()
 
-    for path in args.ctt_paths:
-        np.savez(path.removesuffix(".ctt") + "_encoded.npz", **encode(parse_ctt(path), args.seed))
+    if args.archive:
+        from pathlib import Path
+        from dataset.ctt_archive import save_archive
+
+        for path in args.ctt_paths:
+            encode(parse_ctt(path), args.seed)  # Check all model limits before writing.
+        save_archive(args.archive, [Path(p).read_bytes().decode("utf-8") for p in args.ctt_paths],
+                     encoding_seed=args.seed)
+    else:
+        for path in args.ctt_paths:
+            np.savez(path.removesuffix(".ctt") + "_encoded.npz", **encode(parse_ctt(path), args.seed))
     print(f"encoded {len(args.ctt_paths)} instances")

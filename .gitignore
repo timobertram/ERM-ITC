@@ -6,3 +6,11 @@ data/ITC2007/synth/*
 outputs/
 wandb/
 uv.lock
+artifacts/
+data/CB_CTT_2021/*_raw/
+data/CB_CTT_2021/*_solver_runs/
+data/CB_CTT_2021/*_candidates.jsonl
+data/CB_CTT_2021/cb_ctt_2021_source/
+data/CB_CTT_2021/*.tar.gz
+data/CB_CTT_2021/*.download
+.pytest_cache/
