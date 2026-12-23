@@ -51,16 +51,18 @@ class _Trace(cp_model.CpSolverSolutionCallback):
 
 def cpsat(problem, hint, time_limit, workers):
     """CP-SAT from scratch (hint=None) or warm-started from a model assignment."""
-    model, lectures, period_var, room_var, room_ids, objective = build_model(problem)
+    model, _, period_var, room_var, room_ids, objective = build_model(problem)
     model.Minimize(objective)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = time_limit
     solver.parameters.num_workers = workers
     if hint is not None:
         period_of, room_of = hint
-        for lec in lectures:
-            model.AddHint(period_var[lec], period_of[lec])
-            model.AddHint(room_var[lec], room_ids.index(room_of[lec]))
+        for cid, c in problem.courses.items():
+            placed = sorted((period_of[(cid, li)], room_of[(cid, li)]) for li in range(c.n_lectures))
+            for li, (p, r) in enumerate(placed):
+                model.AddHint(period_var[(cid, li)], p)
+                model.AddHint(room_var[(cid, li)], room_ids.index(r))
         solver.parameters.repair_hint = True
     trace = _Trace()
     status = solver.Solve(model, trace)

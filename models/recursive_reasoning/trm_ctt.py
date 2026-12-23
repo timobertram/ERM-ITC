@@ -33,6 +33,7 @@ class TRMCTTConfig:
     zero_init_residual: bool = False
     feedback: bool = False
     feedback_counts: bool = True
+    feedback_sample: float = 0.0
 
 
 class Block(nn.Module):
@@ -156,7 +157,11 @@ class TRMCTT(nn.Module):
 
         logits = self.query(zl) @ self.key(zs).transpose(1, 2) * self.config.logit_scale * self.config.hidden_size ** -0.5
         logits = logits.masked_fill(~decode_mask, MASK_VALUE)
-        return (zl.detach(), zs.detach(), logits.argmax(-1).detach()), logits
+        slot = logits.argmax(-1)
+        if self.training and self.config.feedback_sample > 0:
+            gumbel = -torch.log(-torch.log(torch.rand_like(logits).clamp(1e-10, 1 - 1e-10)))
+            slot = (logits / self.config.feedback_sample + gumbel).argmax(-1)
+        return (zl.detach(), zs.detach(), slot.detach()), logits
 
     def assign(self, logits: torch.Tensor) -> torch.Tensor:
         """One-hot argmax slot per lecture, straight-through softmax gradient."""

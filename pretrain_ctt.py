@@ -170,8 +170,9 @@ def main():
 
         last = step == tc["steps"] - 1
         if step % tc["log_every"] == 0 or last:
+            extra = {"sample_changed": (z[2] != p.argmax(-1))[batch["node_mask"]].float().mean().item()} if config.feedback_sample else {}
             log("train", step, loss.item(), terms, solution_metrics(p, batch["room_mask"].shape[1], [problems[i] for i in idx]),
-                grad_norm=grad_norm, lr=opt.param_groups[0]["lr"], **{f"weight_{k}": v for k, v in weights.items()})
+                grad_norm=grad_norm, lr=opt.param_groups[0]["lr"], **extra, **{f"weight_{k}": v for k, v in weights.items()})
         if evals and (step % tc["eval_every"] == 0 or last):
             metrics = evaluate(step)
             if tc.get("best_metric") and (m := sum(metrics[k] for k in tc["best_metric"])) < best:

@@ -15,6 +15,7 @@ models/layers.py          attention, SwiGLU, rms_norm
 models/recursive_reasoning/trm_ctt.py   model + constraint loss
 pretrain_ctt.py
 repair_ctt.py             CP-SAT repair from model predictions
+eval_ctt.py               checkpoint eval at several sup_steps, per-instance feasibility
 scripts/gen_synth.sh      generate + encode small/medium/large
 ```
 
@@ -27,7 +28,8 @@ cross-attend to lectures. Each lecture points to one slot.
 
 With `model.feedback`, the previous step's argmax assignment is fed back into
 the input: the chosen slot's embedding and clash counts per lecture, occupancy
-per slot.
+per slot. `model.feedback_sample: T` feeds back a slot sampled at temperature T
+during training instead of the argmax.
 
 Lecture inputs: course features plus learned embeddings of the course's index
 in the instance and the lecture's index within its course (symmetry breaking),

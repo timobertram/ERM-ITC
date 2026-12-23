@@ -1,7 +1,8 @@
 __pycache__/
 *.pyc
 .venv/
-data/ITC2007/synth/*
+data/ITC2007/synth*/*
+*.tar.gz
 !data/ITC2007/synth/.gitkeep
 outputs/
 wandb/
@@ -14,3 +15,4 @@ data/CB_CTT_2021/cb_ctt_2021_source/
 data/CB_CTT_2021/*.tar.gz
 data/CB_CTT_2021/*.download
 .pytest_cache/
+.vscode/
